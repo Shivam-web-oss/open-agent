@@ -77,6 +77,35 @@ describe('Codeforces profile tool', () => {
     );
   });
 
+  it('reports a service error when Codeforces returns FAILED with HTTP 500', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      Response.json(
+        {
+          status: 'FAILED',
+          comment: 'Service unavailable',
+        },
+        { status: 500 },
+      ),
+    );
+
+    await expect(codeforcesProfile.invoke({ handle: 'tourist' })).rejects.toThrow(
+      'Codeforces API request failed with HTTP 500.',
+    );
+  });
+
+  it('reports invalid JSON for a non-JSON error response', async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      new Response('Service temporarily unavailable', {
+        status: 503,
+        headers: { 'content-type': 'text/plain' },
+      }),
+    );
+
+    await expect(codeforcesProfile.invoke({ handle: 'tourist' })).rejects.toThrow(
+      'Codeforces returned invalid JSON.',
+    );
+  });
+
   it('throws a clear error for a failed HTTP response', async () => {
     vi.mocked(fetch).mockResolvedValue(
       Response.json(

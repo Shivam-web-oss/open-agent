@@ -49,15 +49,23 @@ export default tool(
       }
 
       if (
-        parsedResponse.data.status === 'FAILED' ||
-        !parsedResponse.data.result ||
-        parsedResponse.data.result.length === 0
+        response.status === 400 &&
+        parsedResponse.data.status === 'FAILED' &&
+        parsedResponse.data.comment?.toLowerCase().includes('not found')
       ) {
         throw new Error(`No Codeforces user found for "${normalizedHandle}".`);
       }
 
       if (!response.ok) {
         throw new Error(`Codeforces API request failed with HTTP ${response.status}.`);
+      }
+
+      if (
+        parsedResponse.data.status !== 'OK' ||
+        !parsedResponse.data.result ||
+        parsedResponse.data.result.length === 0
+      ) {
+        throw new Error('Codeforces returned unexpected data.');
       }
 
       const user = parsedResponse.data.result[0];
