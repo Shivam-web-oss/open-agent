@@ -1,5 +1,6 @@
 // Register every tool here, one alphabetized export per tool file.
 
+export { default as algebra } from './algebra.js';
 export { default as airQuality } from './airQuality.js';
 export { default as arxivSearch } from './arxivSearch.js';
 export { default as bookSearch } from './bookSearch.js';
