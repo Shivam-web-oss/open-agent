@@ -1,6 +1,5 @@
 import { tool } from 'langchain';
 import { z } from 'zod';
-import { combineAbortSignal, isCallerAbort } from '../utils/toolSignal.js';
 
 const handleSchema = z
   .string()
