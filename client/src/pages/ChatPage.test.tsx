@@ -103,6 +103,9 @@ describe('chat workspace', () => {
             },
           });
         }
+        if (url === '/api/conversation/chat-2/messages') {
+          return Response.json({ success: true, data: { messages: [] } });
+        }
         throw new Error(`Unexpected request: ${url}`);
       }),
     );
@@ -231,13 +234,17 @@ describe('chat workspace', () => {
   });
 
   it('updates the browser tab title when switching to another chat', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
-      if (url === '/api/conversation/chat-1/messages' || url === '/api/conversation/chat-2/messages') {
-        return Response.json({ success: true, data: { messages: [] } });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url === '/api/conversation')
+          return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages' || url === '/api/conversation/chat-2/messages') {
+          return Response.json({ success: true, data: { messages: [] } });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
     await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
@@ -248,19 +255,25 @@ describe('chat workspace', () => {
   });
 
   it('updates the browser tab title after renaming the open chat', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
-        return Response.json({
-          success: true,
-          data: { conversation: { id: 'chat-1', title: 'Spring in Kyoto', updatedAt: new Date().toISOString() } },
-        });
-      }
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
-      if (url === '/api/conversation/chat-1/messages') {
-        return Response.json({ success: true, data: { messages: [] } });
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
+          return Response.json({
+            success: true,
+            data: {
+              conversation: { id: 'chat-1', title: 'Spring in Kyoto', updatedAt: new Date().toISOString() },
+            },
+          });
+        }
+        if (url === '/api/conversation')
+          return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({ success: true, data: { messages: [] } });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }),
+    );
     const user = userEvent.setup();
     renderChat('/chats/chat-1');
     await waitFor(() => expect(document.title).toBe('Trip to Kyoto · QuietChat'));
@@ -285,17 +298,24 @@ describe('chat workspace', () => {
 
   it('sends selected tools with the first message of a new chat', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/tools') return Response.json({
-        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
-      });
+      if (url === '/api/tools')
+        return Response.json({
+          success: true,
+          data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+        });
       if (url === '/api/conversation' && init?.method === 'POST') {
-        expect(JSON.parse(String(init.body))).toEqual({ content: 'Hello', disabledTools: ['calculator'] });
+        expect(JSON.parse(String(init.body))).toEqual({
+          content: 'Hello',
+          attachment: { name: 'notes.txt', text: 'Notes for the assistant' },
+          disabledTools: ['calculator'],
+        });
         return new Response(
-          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
-          + 'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
+          'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n' +
+            'event: done\ndata: {"messageId":"reply-1","text":"Hi","toolsUsed":[]}\n\n',
         );
       }
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation')
+        return Response.json({ success: true, data: { conversations: chats } });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -306,33 +326,90 @@ describe('chat workspace', () => {
     expect(calculator).toBeChecked();
     await user.click(calculator);
     expect(calculator).not.toBeChecked();
+    const file = new File(['Notes for the assistant'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('Notes for the assistant') });
+    await user.upload(screen.getByLabelText('Choose text file'), file);
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
     expect(await screen.findByText('Hi')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
   });
 
+  it('shows an actionable error when a message with an attachment receives HTTP 413', async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation' && init?.method === 'POST') {
+        expect(JSON.parse(String(init.body))).toMatchObject({
+          attachment: { name: 'notes.txt', text: 'Notes for the assistant' },
+        });
+        return new Response('Payload Too Large', { status: 413 });
+      }
+      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    const file = new File(['Notes for the assistant'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue('Notes for the assistant') });
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Review this{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The request is too large. Choose a smaller attachment or shorten your message.',
+    );
+  });
+
+  it('rejects an oversized text file before reading its contents', async () => {
+    renderChat('/chats');
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    const readText = vi.fn().mockResolvedValue('notes');
+    Object.defineProperty(file, 'size', { value: 64 * 1024 + 1 });
+    Object.defineProperty(file, 'text', { value: readText });
+
+    await userEvent.setup().upload(screen.getByLabelText('Choose text file'), file);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Attachment text must be no larger than 64 KB when JSON-encoded',
+    );
+    expect(readText).not.toHaveBeenCalled();
+  });
+
   it('saves tool changes for the selected chat and reports failed saves', async () => {
     let failSave = false;
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/tools') return Response.json({
-        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
-      });
+      if (url === '/api/tools')
+        return Response.json({
+          success: true,
+          data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+        });
       if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') {
-        if (failSave) return Response.json({
-          success: false, message: 'Unable to save tools', error: { code: 'FAILED', details: [] },
-        }, { status: 500 });
+        if (failSave)
+          return Response.json(
+            {
+              success: false,
+              message: 'Unable to save tools',
+              error: { code: 'FAILED', details: [] },
+            },
+            { status: 500 },
+          );
         expect(JSON.parse(String(init.body))).toEqual({ disabledTools: ['calculator'] });
         return Response.json({
-          success: true, data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
         });
       }
-      if (url === '/api/conversation/chat-1') return Response.json({
-        success: true, data: { conversation: { ...chats[0], disabledTools: [] } },
-      });
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
-      if (url === '/api/conversation/chat-1/messages') return Response.json({
-        success: true, data: { messages: [] },
-      });
+      if (url === '/api/conversation/chat-1')
+        return Response.json({
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: [] } },
+        });
+      if (url === '/api/conversation')
+        return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages')
+        return Response.json({
+          success: true,
+          data: { messages: [] },
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -350,19 +427,28 @@ describe('chat workspace', () => {
 
   it('waits for tool settings to save before sending a message', async () => {
     let finishSave!: (response: Response) => void;
-    const saveResponse = new Promise<Response>((resolve) => { finishSave = resolve; });
+    const saveResponse = new Promise<Response>((resolve) => {
+      finishSave = resolve;
+    });
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === '/api/tools') return Response.json({
-        success: true, data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
-      });
+      if (url === '/api/tools')
+        return Response.json({
+          success: true,
+          data: { tools: [{ name: 'calculator', description: 'Calculate numbers' }] },
+        });
       if (url === '/api/conversation/chat-1/tools' && init?.method === 'PATCH') return saveResponse;
-      if (url === '/api/conversation/chat-1') return Response.json({
-        success: true, data: { conversation: { ...chats[0], disabledTools: [] } },
-      });
-      if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
-      if (url === '/api/conversation/chat-1/messages') return Response.json({
-        success: true, data: { messages: [] },
-      });
+      if (url === '/api/conversation/chat-1')
+        return Response.json({
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: [] } },
+        });
+      if (url === '/api/conversation')
+        return Response.json({ success: true, data: { conversations: chats } });
+      if (url === '/api/conversation/chat-1/messages')
+        return Response.json({
+          success: true,
+          data: { messages: [] },
+        });
       throw new Error(`Unexpected request: ${url}`);
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -373,12 +459,18 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Saving tools…')).toBeInTheDocument();
     await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Hello{Enter}');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
-    expect(fetchMock).not.toHaveBeenCalledWith('/api/conversation', expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      '/api/conversation',
+      expect.objectContaining({ method: 'POST' }),
+    );
 
     await act(async () => {
-      finishSave(Response.json({
-        success: true, data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
-      }));
+      finishSave(
+        Response.json({
+          success: true,
+          data: { conversation: { ...chats[0], disabledTools: ['calculator'] } },
+        }),
+      );
     });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());
   });
@@ -736,6 +828,77 @@ describe('chat workspace', () => {
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+  it('preserves a renamed title when pinning finishes without reloading chats', async () => {
+    let finishPin!: (response: Response) => void;
+    const pinResponse = new Promise<Response>((resolve) => {
+      finishPin = resolve;
+    });
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/conversation') {
+        return Response.json({ success: true, data: { conversations: chats } });
+      }
+
+      if (url === '/api/conversation/chat-1/pin' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ pinned: true });
+        return pinResponse;
+      }
+
+      if (url === '/api/conversation/chat-1' && init?.method === 'PATCH') {
+        expect(JSON.parse(String(init.body))).toEqual({ title: 'Spring in Kyoto' });
+        return Response.json({
+          success: true,
+          data: {
+            conversation: {
+              id: 'chat-1',
+              title: 'Spring in Kyoto',
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
+
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+    renderChat('/chats');
+
+    await screen.findByRole('link', { name: 'Trip to Kyoto' });
+
+    await user.click(screen.getByRole('button', { name: 'Pin Trip to Kyoto' }));
+
+    await user.click(screen.getByRole('button', { name: 'Rename Trip to Kyoto' }));
+    const titleInput = screen.getByRole('textbox', { name: 'Chat title' });
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Spring in Kyoto');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
+
+    await act(async () => {
+      finishPin(
+        Response.json({
+          success: true,
+          data: {
+            conversation: {
+              id: 'chat-1',
+              title: 'Trip to Kyoto',
+              updatedAt: chats[0].updatedAt,
+              pinnedAt: new Date().toISOString(),
+            },
+          },
+        }),
+      );
+    });
+
+    expect(await screen.findByRole('heading', { name: 'Pinned' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Spring in Kyoto' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Trip to Kyoto' })).not.toBeInTheDocument();
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 
   it('validates a blank title and displays rename request errors accessibly', async () => {
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -900,6 +1063,69 @@ describe('chat workspace', () => {
     ]);
     expect(sent).toEqual([{ content: 'Hello' }]);
     expect(requests).not.toContain('GET /api/conversation/chat-new/messages');
+  });
+
+  it('attaches a valid text file and sends it with the message', async () => {
+    const { sent } = stubConversation(
+      'event: conversation\ndata: {"conversationId":"chat-new","title":"New chat"}\n\n'
+      + 'event: done\ndata: {"messageId":"reply-1","text":"Done.","toolsUsed":[]}\n\n',
+    );
+    const user = userEvent.setup();
+    renderChat('/chats');
+    const file = new File(['notes for the assistant'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn().mockResolvedValue('notes for the assistant'),
+    });
+
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Review this{Enter}');
+
+    expect(await screen.findByText('Done.')).toBeInTheDocument();
+    expect(sent).toEqual([{
+      content: 'Review this',
+      attachment: { name: 'notes.txt', text: 'notes for the assistant' },
+    }]);
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+  });
+
+  it('clears the attachment when switching chats, including a file still being read', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByRole('link', { name: 'Team time zones' });
+
+    let resolveText!: (text: string) => void;
+    const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'text', {
+      value: vi.fn(() => new Promise<string>((resolve) => {
+        resolveText = resolve;
+      })),
+    });
+    await user.upload(screen.getByLabelText('Choose text file'), file);
+    await user.click(screen.getByRole('link', { name: 'Team time zones' }));
+
+    await act(async () => resolveText('late attachment'));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+    expect(screen.queryByText('Attachment text must')).not.toBeInTheDocument();
+  });
+
+  it('clears the attachment and its error when starting a new chat', async () => {
+    const user = userEvent.setup();
+    renderChat('/chats/chat-1');
+    await screen.findByRole('link', { name: 'Team time zones' });
+
+    const validFile = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+    Object.defineProperty(validFile, 'text', { value: vi.fn().mockResolvedValue('notes') });
+    await user.upload(screen.getByLabelText('Choose text file'), validFile);
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
+
+    const invalidFile = new File(['image'], 'photo.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Choose text file'), { target: { files: [invalidFile] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only plain text (.txt) files are supported');
+    await user.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('does not show the branch action for a newly sent message with a temporary ID', async () => {
@@ -2059,7 +2285,7 @@ describe('chat workspace', () => {
     expect(await screen.findByText('Tokyo is 3 hours ahead.')).toBeInTheDocument();
     expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto' });
   });
-    it.each([
+  it.each([
     ['done', '{"messageId":"reply-1","text":"Done.","toolsUsed":[]}', '(1) Trip to Kyoto · QuietChat'],
     ['error', '{"message":"Failed"}', 'Trip to Kyoto · QuietChat'],
   ])('sets the right tab title on a %s event in a hidden tab', async (type, data, expected) => {
@@ -2337,6 +2563,201 @@ describe('chat workspace', () => {
       expect(newChatButton).toHaveFocus();
     });
   });
+
+  describe('stop generating', () => {
+    function createAbortableStream(signal?: AbortSignal) {
+      const encoder = new TextEncoder();
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          controller = ctrl;
+          signal?.addEventListener(
+            'abort',
+            () => {
+              try {
+                ctrl.error(new DOMException('The operation was aborted.', 'AbortError'));
+              } catch {
+                // Stream may already be closed.
+              }
+            },
+            { once: true },
+          );
+        },
+      });
+      return {
+        stream,
+        push: (chunk: string) => controller.enqueue(encoder.encode(chunk)),
+        close: () => controller.close(),
+      };
+    }
+
+    it('passes AbortSignal, hides Stop on done while the stream stays open for title, and hides Stop on error', async () => {
+      const signals: Array<AbortSignal | null | undefined> = [];
+      const streams: Array<ReturnType<typeof createAbortableStream>> = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          signals.push(init.signal);
+          const stream = createAbortableStream(init.signal ?? undefined);
+          streams.push(stream);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') return Response.json({ success: true, data: { conversations: chats } });
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(1));
+      expect(signals[0]).toBeInstanceOf(AbortSignal);
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
+
+      await act(async () => {
+        streams[0].push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        streams[0].push('event: done\ndata: {"messageId":"reply-1","text":"Done text","toolsUsed":[]}\n\n');
+      });
+      // Stream is still open waiting for title, but Stop must already be hidden.
+      expect(await screen.findByText('Done text')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+      await act(async () => {
+        streams[0].push('event: title\ndata: {"conversationId":"chat-1","title":"Updated Kyoto"}\n\n');
+        streams[0].close();
+      });
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(2));
+      expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
+
+      await act(async () => {
+        streams[1].push('event: error\ndata: {"message":"Temporary error"}\n\n');
+      });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Temporary error');
+      expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument();
+
+      await act(async () => {
+        streams[1].close();
+      });
+    });
+
+    it('removes an empty pending reply, clears active tools, shows no error, and reloads chats if stopped before conversation event', async () => {
+      let streamSignal: AbortSignal | undefined;
+      let stream!: ReturnType<typeof createAbortableStream>;
+      let listCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          streamSignal = init.signal ?? undefined;
+          stream = createAbortableStream(streamSignal);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') {
+          listCalls += 1;
+          return Response.json({ success: true, data: { conversations: chats } });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats');
+      const input = await screen.findByRole('textbox', { name: 'Message' });
+      const initialListCalls = listCalls;
+
+      await user.type(input, 'Hello{Enter}');
+      await waitFor(() => expect(stream).toBeDefined());
+      await act(async () => {
+        stream.push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
+      });
+      expect(await screen.findByText(/calculator/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+
+      await waitFor(() => expect(streamSignal?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText('Thinking…')).not.toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(input).toHaveFocus();
+      await waitFor(() => expect(listCalls).toBeGreaterThan(initialListCalls));
+    });
+
+    it('keeps partial text without error when stopped mid-stream and streams a second message cleanly', async () => {
+      const signals: Array<AbortSignal | undefined> = [];
+      const streams: Array<ReturnType<typeof createAbortableStream>> = [];
+      let listCalls = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === '/api/conversation' && init?.method === 'POST') {
+          const signal = init.signal ?? undefined;
+          signals.push(signal);
+          const stream = createAbortableStream(signal);
+          streams.push(stream);
+          return new Response(stream.stream, { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        if (url === '/api/conversation') {
+          listCalls += 1;
+          return Response.json({ success: true, data: { conversations: chats } });
+        }
+        if (url === '/api/conversation/chat-1/messages') {
+          return Response.json({
+            success: true,
+            data: { messages: [{ id: 'message-1', role: 'assistant', content: 'Kyoto is mild this weekend.' }] },
+          });
+        }
+        throw new Error(`Unexpected request: ${url}`);
+      }));
+
+      const user = userEvent.setup();
+      renderChat('/chats/chat-1');
+      await screen.findByText('Kyoto is mild this weekend.');
+      const listCallsBeforeSend = listCalls;
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'First prompt{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(1));
+
+      await act(async () => {
+        streams[0].push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        streams[0].push('event: tool\ndata: {"name":"calculator","status":"started"}\n\n');
+        streams[0].push('event: token\ndata: {"text":"Partial answer"}\n\n');
+      });
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Stop generating' }));
+
+      await waitFor(() => expect(signals[0]?.aborted).toBe(true));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop generating' })).not.toBeInTheDocument());
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.getByText('Partial answer')).toBeInTheDocument();
+      expect(screen.queryByText(/calculator/i)).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: 'Copy message' })).toHaveLength(2);
+      expect(screen.queryByRole('button', { name: 'Branch from this message' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Regenerate answer' })).not.toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+      expect(listCalls).toBe(listCallsBeforeSend);
+
+      await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Second prompt{Enter}');
+      await waitFor(() => expect(streams).toHaveLength(2));
+      expect(signals[1]?.aborted).toBe(false);
+
+      await act(async () => {
+        streams[1].push('event: conversation\ndata: {"conversationId":"chat-1","title":"Trip to Kyoto"}\n\n');
+        streams[1].push('event: token\ndata: {"text":"Complete second answer"}\n\n');
+        streams[1].push('event: done\ndata: {"messageId":"reply-2","text":"Complete second answer","toolsUsed":[]}\n\n');
+        streams[1].close();
+      });
+
+      expect(await screen.findByText('Partial answer')).toBeInTheDocument();
+      expect(await screen.findByText('Complete second answer')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
 });
 
 describe('isNearBottom', () => {
@@ -2366,14 +2787,19 @@ describe('chat loading placeholders', () => {
     { id: 'chat-2', title: 'Second', updatedAt: new Date().toISOString() },
   ];
   const chatList = () => Response.json({ success: true, data: { conversations: chats } });
-  const messageList = (content: string) => Response.json({
-    success: true, data: { messages: [{ id: content, role: 'assistant', content }] },
-  });
+  const messageList = (content: string) =>
+    Response.json({
+      success: true,
+      data: { messages: [{ id: content, role: 'assistant', content }] },
+    });
   const never = () => new Promise<Response>(() => {});
 
   function renderPage(path: string, respond: (url: string) => Response | Promise<Response>) {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => respond(url)));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => respond(url)),
+    );
     Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
     render(
       <MemoryRouter initialEntries={[path]}>
@@ -2407,7 +2833,9 @@ describe('chat loading placeholders', () => {
   });
 
   it('replaces placeholders with the loaded messages', async () => {
-    renderPage('/chats/chat-1', (url) => (url === '/api/conversation' ? chatList() : messageList('Hello there')));
+    renderPage('/chats/chat-1', (url) =>
+      url === '/api/conversation' ? chatList() : messageList('Hello there'),
+    );
 
     expect(await screen.findByText('Hello there')).toBeInTheDocument();
     expect(screen.queryByTestId('message-placeholders')).not.toBeInTheDocument();
@@ -2428,8 +2856,13 @@ describe('chat loading placeholders', () => {
     let finishSecond: (response: Response) => void = () => {};
     renderPage('/chats/chat-1', (url) => {
       if (url === '/api/conversation') return chatList();
-      if (url.includes('chat-1')) return new Promise<Response>((resolve) => { finishFirst = resolve; });
-      return new Promise<Response>((resolve) => { finishSecond = resolve; });
+      if (url.includes('chat-1'))
+        return new Promise<Response>((resolve) => {
+          finishFirst = resolve;
+        });
+      return new Promise<Response>((resolve) => {
+        finishSecond = resolve;
+      });
     });
     await userEvent.setup().click(await screen.findByRole('link', { name: 'Second' }));
     await act(async () => finishSecond(messageList('From the second chat')));
