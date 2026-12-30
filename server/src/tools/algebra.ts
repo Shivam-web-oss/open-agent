@@ -674,16 +674,11 @@ function solvePolynomialRoots(
 
   const degree = coefficients.length - 1;
 
-  // Constant expressions.
+  // Constant expressions are not polynomials of degree 1 to 3.
   if (degree === 0) {
-    return {
-      operation: 'roots',
-      status:
-        coefficients[0] === 0
-          ? 'infinite'
-          : 'none',
-      roots: [],
-    };
+    throw new Error(
+      'Polynomial degree must be between 1 and 3',
+    );
   }
 
   let result: ReturnType<
@@ -801,6 +796,7 @@ export default tool(
       'Simplifies mathematical expressions, computes ' +
       'symbolic derivatives, and finds real or complex ' +
       'roots of polynomials up to degree three. ' +
+      'Use it when a student asks a symbolic algebra question. ' +
       'Supported functions: sin, cos, tan, log, exp, sqrt.',
 
     schema: z.object({
@@ -808,7 +804,9 @@ export default tool(
         'simplify',
         'derivative',
         'roots',
-      ]),
+      ]).describe(
+        'Algebra operation to perform, for example derivative',
+      ),
 
       expression: z
         .string()
