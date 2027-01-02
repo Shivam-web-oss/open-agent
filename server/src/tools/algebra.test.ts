@@ -15,7 +15,7 @@ describe('algebra tool', () => {
   });
 
   it('rejects invalid and unsafe expressions', async () => {
-    for (const expression of ['x^4', 'x=2', 'f(x)', 'x[0]', '"x"', 'import("fs")', 'x + process.env.X']) {
+    for (const expression of ['x^4', 'x=2', 'f(x)', 'x[0]', '"x"', 'import("fs")', 'x + process.env.X', '"2" * x', 'x^2 = 4', '0' ]) {
       await expect(algebra.invoke({ operation: 'roots', expression, variable: 'x' })).rejects.toThrow();
     }
   });

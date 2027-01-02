@@ -6,7 +6,7 @@ import {
   type MathNode,
 } from 'mathjs';
 
-import { tool } from '@langchain/core/tools';
+import { tool } from 'langchain';
 import { z } from 'zod';
 
 const ALLOWED_FUNCTIONS = new Map<string, number>([
@@ -77,8 +77,8 @@ function getNumericLiteral(
   }
 
   if (current.type === 'ConstantNode') {
-    const value = Number(current.value);
-    return Number.isFinite(value) ? value : null;
+    const value = current.value;
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
   }
 
   if (
@@ -129,9 +129,9 @@ function validateExpression(
 
     switch (current.type) {
       case 'ConstantNode': {
-        const value = Number(current.value);
+        const value = current.value;
 
-        if (!Number.isFinite(value)) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
           throw new Error(
             'Only finite numeric constants are allowed',
           );
@@ -255,7 +255,7 @@ function validateExpression(
 /**
  * Parse an expression or normalize a polynomial equation.
  *
- * x^2 = 4 becomes (x^2) - (4).
+ * Root finding accepts an optional trailing = 0 only.
  */
 function parseExpression(
   expression: string,
@@ -306,19 +306,12 @@ function parseExpression(
     );
   }
 
-  const leftNode = parse(left);
-  const rightNode = parse(right);
-
-  validateExpression(leftNode, variable);
-  validateExpression(rightNode, variable);
-
-  const normalized = parse(
-    `(${left}) - (${right})`,
-  );
-
-  validateExpression(normalized, variable);
-
-  return normalized;
+  if (right !== '0') {
+    throw new Error('Polynomial equations must end with = 0');
+  }
+  const node = parse(left);
+  validateExpression(node, variable);
+  return node;
 }
 
 /**
@@ -773,11 +766,15 @@ function executeAlgebra(
 export default tool(
   ({ operation, expression, variable }) => {
     try {
-      return executeAlgebra(
-        operation,
-        expression,
-        variable,
+      const result = executeAlgebra(operation, expression, variable);
+      if (result.operation !== 'roots') return result.result;
+      const fixed = (value: number) => Math.abs(value) < 0.0000005 ? '0.000000' : value.toFixed(6);
+      const roots = result.roots.map(({ re, im }) =>
+        Math.abs(im) < 0.0000005
+          ? fixed(re)
+          : `${fixed(re)} ${im < 0 ? '-' : '+'} ${fixed(Math.abs(im))}i`,
       );
+      return `Roots: ${roots.join(', ')}`;
     } catch (error: unknown) {
       const message =
         error instanceof Error
@@ -813,7 +810,7 @@ export default tool(
         .min(1)
         .max(MAX_EXPRESSION_LENGTH)
         .describe(
-          'Mathematical expression or polynomial equation',
+          'Mathematical expression or polynomial equation, for example x^2 - 5*x + 6 = 0',
         ),
 
       variable: z
